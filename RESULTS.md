@@ -13,6 +13,7 @@ Note: tick times above 3 ms come from process scheduling in the shared runner, n
 the bot's per-tick CPU time is well below 1 ms.
 | new-bot v2 (C++) | traffic: offset-line passing, follow distance, stay on own side when alongside | 155.8 | 0/10 | 160.8 | 0/30 | solo unchanged |
 
+| new-bot v3 (C++) | setup grid: light body, wing 6, gearing 4.4 (was standard, 5, 4.2) | 156.0 | 0/10 | 161.1 | 0/30 | unchanged |
 Multi-car (`tools/multi.ts`, 3 copies + starters/cpp, 3 laps, 10 seeds): damage sum 6.59 → 2.16, all own cars finish (excluding harness timeouts).
 
 ## Timing check (bot pinned with `taskset -c 0`)
@@ -27,3 +28,15 @@ Multi-car (`tools/multi.ts`, 3 copies + starters/cpp, 3 laps, 10 seeds): damage 
 | Startup (first tick) | 20–30 ms |
 
 Ticks over 8 ms come from the local runner (it timestamps the reply when Node's event loop reads the pipe) and from other load on core 0; they do not repeat at the same tick across identical runs. The bot writes one line + `fflush` per tick and about 30 stderr lines per race.
+
+## Setup grid (bench + 30 random seeds, soft tyres, hybrid 740 kJ unless noted)
+
+| Setup | Bench | Random 30 | DNFs |
+|---|---|---|---|
+| light, wing 6, gearing 4.4 (chosen) | 156.02 | 161.06 | 0/40 |
+| light, wing 5, 4.2, overboost 6 s | 156.04 | 160.83 | 0/40 |
+| light, wing 5, 4.2 | 155.98 | 160.88 | 0/40 |
+| standard, wing 5, 4.2, overboost 6 s | 155.92 | 160.72 | 0/40 |
+| standard, wing 6, 4.4 | 155.79 | 160.91 | 0/40 |
+| standard, wing 5, 4.2 (v2) | 155.77 | 160.76 | 0/40 |
+| standard, battery 400 kJ | 155.94 | 155.90 | 1/40 |

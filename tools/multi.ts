@@ -20,11 +20,25 @@ const rows = await pool(seeds.map((seed) => async () => {
   let rp = await runMatch({ bots, seed, laps });
   if (rp.results.some((r: any) => r.status === "timeout")) rp = await runMatch({ bots, seed, laps });
   const dmg = bots.map((_, i) => { let d = 0; for (const f of rp.frames) if (f[i][5] === 0) d = Math.max(d, f[i][7]); return d; });
-  return { seed, res: rp.results.map((r: any) => r.status), times: rp.results.map((r: any) => r.finishTime), dmg };
+  if (args.includes("--diag")) {
+    for (let t = 1; t < rp.frames.length; t++) for (let i = 0; i < bots.length; i++) {
+      const a = rp.frames[t][i], p = rp.frames[t - 1][i];
+      if (a[7] > p[7] + 1e-6 && a[5] === 0) {
+        let near = -1, nd = 1e9;
+        for (let j = 0; j < bots.length; j++) if (j !== i) { const d = Math.hypot(rp.frames[t][j][0] - a[0], rp.frames[t][j][1] - a[1]); if (d < nd) { nd = d; near = j; } }
+        const pj = rp.frames[t - 1][near];
+        const sp = (f: any) => Math.hypot(f[3] ?? 0, f[4] ?? 0);
+        console.log(`  ${seed} t${t} car${i} +${(a[7] - p[7]).toFixed(3)} near car${near} d=${nd.toFixed(2)} f=${JSON.stringify(p.slice(0, 7).map((x: number) => +x.toFixed(2)))} o=${JSON.stringify(pj.slice(0, 7).map((x: number) => +x.toFixed(2)))}`);
+      }
+    }
+  }
+  const byId = bots.map((_, i) => rp.results.find((r: any) => r.id === i));
+  return { seed, res: byId.map((r: any) => r.status), times: byId.map((r: any) => r.finishTime), dmg };
 }), Number(opt("--jobs", "2")));
 let dnf = 0, dmgSum = 0, tSum = 0, tN = 0;
 for (const r of rows) {
   for (let i = 0; i < copies; i++) { if (!r.times[i]) dnf++; else { tSum += r.times[i]; tN++; } dmgSum += r.dmg[i]; }
   console.log(r.seed.padEnd(5), r.res.join(","), r.times.map((t: number) => t ? t.toFixed(1) : "-").join(" "), "dmg", r.dmg.map((d: number) => d.toFixed(2)).join(" "));
 }
-console.log(`MULTI mine DNF=${dnf}/${rows.length * copies} avgTime=${(tSum / Math.max(1, tN)).toFixed(2)} dmgSum=${dmgSum.toFixed(3)}`);
+const maxD = Math.max(...rows.flatMap((r) => r.dmg.slice(0, copies)));
+console.log(`MULTI mine DNF=${dnf}/${rows.length * copies} avgTime=${(tSum / Math.max(1, tN)).toFixed(2)} dmgSum=${dmgSum.toFixed(3)} perCar=${(dmgSum / (rows.length * copies)).toFixed(3)} maxCar=${maxD.toFixed(3)}`);

@@ -4,6 +4,6 @@ for s in "$@"; do
   d=$(mktemp -d /tmp/setup-XXXX)
   cp bot.cpp json.hpp bot.json "$d/"
   echo "{\"name\":\"t\",\"setup\":$s}" > "$d/car.json"
-  echo "$s $(node tools/eval.ts $d --jobs 4 --n ${N:-20} --quiet 2>&1 | grep SUMMARY)"
+  echo "$s $(node tools/eval.ts $d --jobs 3 --n ${N:-20} --quiet 2>&1 | grep SUMMARY)"
   rm -rf "$d"
 done

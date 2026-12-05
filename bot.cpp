@@ -2,6 +2,7 @@
 // online grip estimation by inverting the (deterministic, known) physics step.
 #include <algorithm>
 #include <chrono>
+#include <ctime>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -331,6 +332,7 @@ int main() {
 
     while (std::getline(std::cin, line)) {
         auto t0 = std::chrono::steady_clock::now();
+        timespec c0{}; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &c0);
         json::Value msg = json::parse(line);
         if (msg["type"].str != "tick") continue;
         Cmd cmd{1, 0, 0};
@@ -515,6 +517,11 @@ int main() {
         std::printf("%.5f %.5f %d\n", cmd.thr, cmd.steer, cmd.boost > 0 ? 1 : 0);
         std::fflush(stdout);
         double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
-        if (us > maxUs) { maxUs = us; std::fprintf(stderr, "new max tick time %.0f us at tick %d\n", us, (int)msg["tick"].num); }
+        if (us > maxUs) {
+            timespec c1{}; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &c1);
+            double cpu = (c1.tv_sec - c0.tv_sec) * 1e6 + (c1.tv_nsec - c0.tv_nsec) / 1e3;
+            maxUs = us;
+            std::fprintf(stderr, "new max tick time %.0f us (cpu %.0f us) at tick %d\n", us, cpu, (int)msg["tick"].num);
+        }
     }
 }

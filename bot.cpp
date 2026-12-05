@@ -162,7 +162,7 @@ double muEst[3] = {0.95, 0.55, 0.35};
 bool muKnown[3] = {false, false, false};
 bool muOracle = false;
 double SAFETY = 0.99;
-double BRAKE_FACTOR = 1.0;
+double BRAKE_FACTOR = 1.05;
 int PROBE = 1;
 double LA_K = 0.6, LA_C = 12, BOOST_GAIN = 8, LA_MAX = 30;
 

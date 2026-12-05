@@ -9,6 +9,7 @@
 #include <iostream>
 #include <string>
 #include <vector>
+#include <unistd.h>
 
 #include "json.hpp"
 
@@ -94,6 +95,9 @@ static Proj projectLocal(double x, double y, int hint) {
 
 // ---------------- Racing line ----------------
 double LINE_MARGIN = 1.6;
+static FILE* tdbg = nullptr;
+static double dbgDmg = 0;
+double T_ROOM = 1.3, T_PASS = 4.2, T_SEP = 4.0, T_GAP = 7.0, T_MU = 0.6, T_CLOSE = 8.0, T_DEV = 0.025, T_BZ = 2.0, T_BZW = 0.0;
 
 static void buildLine() {
     off.assign(N, 0);
@@ -156,6 +160,7 @@ static void linePointAt(double s, double& x, double& y) {
 // mu per surface: asphalt, gravel, grass. Kerb = asphalt * KERB_GRIP.
 double muEst[3] = {0.95, 0.55, 0.35};
 bool muKnown[3] = {false, false, false};
+bool muOracle = false;
 double SAFETY = 0.98;
 double BRAKE_FACTOR = 0.95;
 double LA_K = 0.32, LA_C = 5, BOOST_GAIN = 8;
@@ -241,6 +246,7 @@ static double requestedLong(const Obs& o, const Cmd& c, double vLong, bool& brak
 
 // Inverts one physics step to learn the grip of the surface the car was on.
 static void estimateGrip(const Obs& a, const Cmd& c, const Obs& b) {
+    if (muOracle) return;
     int s = a.surface;
     if (s < 0 || s > 3) return;
     int ms = s == 3 ? 0 : s;
@@ -324,6 +330,20 @@ int main() {
     auto envd = [](const char* k, double& v) { const char* e = std::getenv(k); if (e) v = std::atof(e); };
     envd("P_SAFETY", SAFETY); envd("P_BRAKE", BRAKE_FACTOR); envd("P_MARGIN", LINE_MARGIN);
     envd("P_LA_K", LA_K); envd("P_LA_C", LA_C); envd("P_BOOSTGAIN", BOOST_GAIN);
+    if (const char* e = std::getenv("T_DBG")) tdbg = std::fopen((std::string(e) + std::to_string(me) + "_" + std::to_string(getpid())).c_str(), "w");
+    envd("T_ROOM", T_ROOM); envd("T_PASS", T_PASS); envd("T_SEP", T_SEP); envd("T_GAP", T_GAP); envd("T_MU", T_MU); envd("T_CLOSE", T_CLOSE); envd("T_DEV", T_DEV); envd("T_BZ", T_BZ); envd("T_BZW", T_BZW);
+    if (const char* e = std::getenv("P_MUTRUE")) {
+        double a = 0, b = 0, g = 0;
+        if (std::sscanf(e, "%lf,%lf,%lf", &a, &b, &g) == 3) {
+            muEst[0] = a; muEst[1] = b; muEst[2] = g;
+            muKnown[0] = muKnown[1] = muKnown[2] = true;
+            muOracle = true;
+        }
+    }
+    FILE* dump = nullptr;
+    if (const char* e = std::getenv("P_DUMP")) dump = std::fopen(e, "w");
+    bool knownPrev[3] = {muKnown[0], muKnown[1], muKnown[2]};
+    int nRecompute = 0;
     buildLine();
     computeProfile(0);
     double lastProfileMu[3] = {muEst[0], muEst[1], muEst[2]};
@@ -364,7 +384,13 @@ int main() {
             bool recompute = false;
             for (int s = 0; s < 3; s++) if (std::fabs(muEst[s] - lastProfileMu[s]) > 0.002) recompute = true;
             if (o.distance - lastProfileDist > 200) recompute = true;
+            for (int s = 0; s < 3; s++)
+                if (muKnown[s] && !knownPrev[s]) {
+                    knownPrev[s] = true;
+                    std::fprintf(stderr, "MUKNOWN s=%d t=%d mu=%.4f\n", s, tick, muEst[s]);
+                }
             if (recompute) {
+                nRecompute++;
                 computeProfile(o.distance + 400);
                 for (int s = 0; s < 3; s++) lastProfileMu[s] = muEst[s];
                 lastProfileDist = o.distance;
@@ -382,51 +408,78 @@ int main() {
             double tx, ty;
             linePointAt(sNow + L, tx, ty);
 
-            // Traffic: pass slower cars on an offset line, follow if no room. Never brake for cars behind.
+            // Trafik: yavas araci yan cizgiden gec; yer yoksa mesafeli takip et. Arkadakiler icin fren yok.
             double vFollow = 1e9;
             bool passing = false;
             {
                 int jt = (int)(std::upper_bound(ls.begin(), ls.end(), std::fmod(sNow + L, lineLen)) - ls.begin()) - 1;
                 jt = std::max(0, std::min(N - 1, jt));
-                double room = cw[jt] / 2 - 1.2;
+                double room = cw[jt] / 2 - T_ROOM;
                 double myOff = p.dist * p.side;
+                double lineOff = off[jt];
                 double want = 0, bestKey = 1e9;
                 bool haveWant = false;
                 for (auto& cv : msg["cars"].arr) {
                     if ((int)cv["id"].num == me || cv["finished"].boolean || cv["dnf"].boolean) continue;
                     double ox = cv["x"].num, oy = cv["y"].num;
                     double dx = ox - o.x, dy = oy - o.y;
-                    double ahead = dx * fx + dy * fy, lat = -dx * fy + dy * fx;
-                    if (ahead < -5 || ahead > 70 || std::fabs(lat) > 9) continue;
-                    double oAlong = cv["vx"].num * fx + cv["vy"].num * fy;
+                    double ahead = dx * fx + dy * fy;
+                    if (ahead < -8 || ahead > 80 || dx * dx + dy * dy > 85 * 85) continue;
+                    Proj q = projectLocal(ox, oy, p.seg);
+                    double ovx = cv["vx"].num, ovy = cv["vy"].num;
+                    double otherOff = q.dist * q.side;
+                    double oRate = (-ovx * segDy[q.seg] + ovy * segDx[q.seg]) / std::sqrt(segLen2[q.seg]);
+                    double otherPred = clampd(otherOff + clampd(oRate, -4, 4) * 0.6, -room - 1, room + 1);
+                    double sep = std::fabs(myOff - otherOff);
+                    double sepLine = std::fabs(lineOff - otherPred);
+                    bool dbg = tdbg && dx * dx + dy * dy < 30 * 30;
+                    double oAlong = ovx * fx + ovy * fy;
                     double closing = v - oAlong;
+                    double latThr = T_PASS + 1.0 + (closing > 6 ? 3.0 : 0.0);
+                    if (sep > latThr && sepLine > latThr) {
+                        if (dbg) std::fprintf(tdbg, "t%d me%d o%d ah=%.1f sep=%.1f sepL=%.1f skip\n", tick, me, (int)cv["id"].num, ahead, sep, sepLine);
+                        continue;
+                    }
                     double ttc = closing > 0.3 ? (ahead - 3.5) / closing : 1e9;
-                    bool slower = profAt(u) > oAlong + 1;
-                    bool threat = ahead > 0 ? (ttc < 2.5 || (slower && ahead < 25)) : std::fabs(lat) < 4.5;
-                    double key = ahead > 0 ? std::min(ttc, ahead / std::max(v, 5.0)) : -1;
-                    if (threat && key < bestKey) {
-                        Proj q = projectLocal(ox, oy, p.seg);
-                        double otherOff = q.dist * q.side;
-                        double roomL = room - otherOff, roomR = otherOff + room;
-                        double side;
-                        if (ahead <= 0) side = myOff >= otherOff ? 1 : -1;  // alongside: stay on our side
-                        else if (roomL >= 3.6 && roomR >= 3.6) side = std::fabs(otherOff + 3.6 - off[jt]) < std::fabs(otherOff - 3.6 - off[jt]) ? 1 : -1;
-                        else side = roomL >= roomR ? 1 : -1;
-                        double r = side > 0 ? roomL : roomR;
-                        if (r >= 3.0 || ahead <= 0) {
-                            bestKey = key;
-                            want = clampd(otherOff + side * 3.6, -room, room);
-                            haveWant = true;
-                        }
+                    bool relevant = ahead > 0 ? (ttc < 5.0 || ahead < 30) : sep < T_PASS + 1.0;
+                    if (!relevant) {
+                        if (dbg) std::fprintf(tdbg, "t%d me%d o%d ah=%.1f irrelevant ttc=%.1f\n", tick, me, (int)cv["id"].num, ahead, ttc);
+                        continue;
                     }
-                    if (ahead > 0 && std::fabs(lat) < 3.2) {
-                        double gap = std::max(0.0, ahead - 4.5);
-                        double vf = std::sqrt(sq(std::max(oAlong, 0.0)) + 2 * 0.7 * muEst[0] * K.G * gap);
-                        vFollow = std::min(vFollow, vf);
+                    double roomL = room - otherPred, roomR = otherPred + room;
+                    double curSide = myOff >= otherOff ? 1 : -1;
+                    double rCur = curSide > 0 ? roomL : roomR;
+                    double side;
+                    if (ahead < 25 || rCur >= T_PASS) side = curSide;
+                    else side = roomL >= roomR ? 1 : -1;
+                    double r = side > 0 ? roomL : roomR;
+                    double key = ahead > 0 ? ahead : -1;
+                    if (key < bestKey) {
+                        bestKey = key;
+                        double w = otherPred + side * T_PASS;
+                        if (ahead < 12) w = side > 0 ? std::max(w, myOff) : std::min(w, myOff);
+                        want = clampd(w, -room, room);
+                        haveWant = true;
                     }
+                    double vf = 1e9;
+                    if (ahead > 0 && (sep < T_SEP || std::fabs(want - otherPred) < T_SEP || curSide != side)) {
+                        double gap = std::max(0.0, ahead - T_GAP);
+                        vf = std::sqrt(sq(std::max(oAlong, 0.0)) + 2 * T_MU * muEst[0] * K.G * gap);
+                    } else if (ahead > 0 && sep < T_PASS + 3.0) {
+                        double gap = std::max(0.0, ahead - 8);
+                        vf = std::sqrt(sq(std::max(oAlong, 0.0) + T_CLOSE) + 2 * T_MU * muEst[0] * K.G * gap);
+                    }
+                    if (ahead > -4 && ahead < 8 && r < T_PASS - 0.2) vf = std::min(vf, std::max(0.0, oAlong - 3));
+                    vFollow = std::min(vFollow, vf);
+                    if (dbg)
+                        std::fprintf(tdbg, "t%d me%d o%d ah=%.1f sep=%.1f sepL=%.1f my=%.1f oth=%.1f pred=%.1f line=%.1f want=%.1f v=%.1f oA=%.1f r=%.1f vf=%.1f\n",
+                                     tick, me, (int)cv["id"].num, ahead, sep, sepLine, myOff, otherOff, otherPred, lineOff, want, v, oAlong, r, vf);
                 }
                 if (haveWant) {
-                    double shift = want - off[jt];
+                    double vMinAhead = profAt(u);
+                    for (double tt = 0.5; tt <= 2.01; tt += 0.5) vMinAhead = std::min(vMinAhead, profAt(u + tt * v / 5.0));
+                    if (vMinAhead < v - T_BZ) want = clampd(want, myOff - T_BZW, myOff + T_BZW);
+                    double shift = want - lineOff;
                     tx += shift * tnx[jt];
                     ty += shift * tny[jt];
                     passing = std::fabs(shift) > 0.5;
@@ -462,7 +515,16 @@ int main() {
             double ds = std::max(1e-3, ls[p.seg + 1] - ls[p.seg]);
             double vt = std::min(profAt(u), profAt(u + v * K.DT / ds));
             if (offTrack) vt = std::min(vt, 12.0);
+            if (tdbg) {
+                std::fprintf(tdbg, "STAT t%d me%d dmg=%.3f v=%.1f vt=%.1f prof=%.1f vF=%.1f mu=%.3f/%.3f off=%.1f line=%.1f w=%.1f pass=%d surf=%d\n",
+                             tick, me, o.damage, v, vt, profAt(u), vFollow, muEst[0], muEst[1], p.dist * p.side, off[p.seg], p.width, (int)passing, curSurf);
+                dbgDmg = o.damage;
+            }
             if (passing) vt *= 0.97;
+            {
+                double dev = std::fabs(p.dist * p.side - off[p.seg]);
+                if (dev > 1.5) vt *= std::max(0.85, 1 - T_DEV * (dev - 1.5));
+            }
             vt = std::min(vt, vFollow);
             double thr, boost = 0;
             if (v < vt) {
@@ -505,14 +567,17 @@ int main() {
             }
 
             cmd = {thr, steer, boost};
+            if (dump)
+                std::fprintf(dump, "%d %.2f %.3f %.3f %.3f %.3f %.0f %d %.4f %.1f %.3f\n", tick, sNow, v, vt, profAt(u), thr, boost, curSurf,
+                             o.energy, o.distance, muEst[0]);
             if (debug)
                 std::fprintf(dbg, "T%d v=%.2f vt=%.2f thr=%.2f st=%.3f b=%.0f off=%.2f lineOff=%.2f hw=%.2f seg=%d alpha=%.3f yaw=%.3f gy=%.3f muN=%.3f s=%d k=%.4f\n",
                              tick, v, vt, thr, steer, boost, p.dist * p.side, off[p.seg], p.width / 2, p.seg, alpha, yaw, gripYaw, muNow, curSurf, lk[p.seg]);
             prevObs = o;
             prevCmd = cmd;
             if (tick % 200 == 0)
-                std::fprintf(stderr, "t%d v=%.1f vt=%.1f mu=%.3f/%.3f/%.3f known=%d%d%d dmg=%.3f\n", tick, v, vt,
-                             muEst[0], muEst[1], muEst[2], muKnown[0], muKnown[1], muKnown[2], o.damage);
+                std::fprintf(stderr, "t%d v=%.1f vt=%.1f mu=%.3f/%.3f/%.3f known=%d%d%d dmg=%.3f prof=%d\n", tick, v, vt,
+                             muEst[0], muEst[1], muEst[2], muKnown[0], muKnown[1], muKnown[2], o.damage, nRecompute);
         }
         std::printf("%.5f %.5f %d\n", cmd.thr, cmd.steer, cmd.boost > 0 ? 1 : 0);
         std::fflush(stdout);

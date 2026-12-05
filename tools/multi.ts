@@ -2,7 +2,7 @@
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 const KIT = process.env.KIT ?? resolve(dirname(fileURLToPath(import.meta.url)), "../../RaceAgainstMachine");
-const { resolveBot, buildBotQuiet, runMatch } = await import(KIT + "/runner/src/index.ts");
+const { resolveBot, buildBotQuiet, runMatch, NO_LIMITS } = await import(KIT + "/runner/src/index.ts");
 const args = process.argv.slice(2);
 const opt = (k: string, d: string) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1]! : d; };
 const mine = resolveBot(resolve(args[0]!));
@@ -10,14 +10,15 @@ const other = resolveBot(resolve(KIT, opt("--other", "starters/cpp")));
 for (const s of [mine, other]) { const b = buildBotQuiet(s); if (!b.ok) { console.error(b.output); process.exit(1); } }
 const copies = Number(opt("--copies", "3")), laps = Number(opt("--laps", "3"));
 const bots = [...Array(copies).fill(mine), other];
-const seeds = Array.from({ length: Number(opt("--n", "12")) }, (_, i) => `m${i + 1}`);
+const seeds = args.includes("--seeds") ? opt("--seeds", "").split(",") : Array.from({ length: Number(opt("--n", "12")) }, (_, i) => `m${i + 1}`);
 async function pool<T>(tasks: (() => Promise<T>)[], n: number) {
   const out: T[] = new Array(tasks.length); let next = 0;
   await Promise.all(Array.from({ length: n }, async () => { while (next < tasks.length) { const i = next++; out[i] = await tasks[i]!(); } }));
   return out;
 }
 const rows = await pool(seeds.map((seed) => async () => {
-  let rp = await runMatch({ bots, seed, laps });
+  const lim = args.includes("--nolimits") ? { limits: NO_LIMITS } : {};
+  let rp = await runMatch({ bots, seed, laps, ...lim });
   if (rp.results.some((r: any) => r.status === "timeout")) rp = await runMatch({ bots, seed, laps });
   const dmg = bots.map((_, i) => { let d = 0; for (const f of rp.frames) if (f[i][5] === 0) d = Math.max(d, f[i][7]); return d; });
   if (args.includes("--diag")) {

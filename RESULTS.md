@@ -10,9 +10,12 @@ Worst tick = runner-measured max ms/tick in a solo race pinned to one core (`tas
 | new-bot v1 (C++) | min-curvature line, friction-circle speed profile, exact mu inference from physics inversion, tick-0 grip probe, hybrid boost, recovery | 155.8 | 0/10 | 160.8 | 0/30 | 13.4 ms (see note) |
 | new-bot v2 (C++) | traffic: offset-line passing, follow distance, stay on own side when alongside | 155.8 | 0/10 | 160.8 | 0/30 | solo unchanged |
 | new-bot v3 (C++) | setup grid: light body, wing 6, gearing 4.4 (was standard, 5, 4.2) | 156.0 | 0/10 | 161.1 | 0/30 | unchanged |
+| new-bot v4 (C++) | traffic v2: stay on own side, predicted lateral motion, follow/closing-speed limits, yield when squeezed, no lateral moves in braking zones | 156.0 | 0/10 | 161.1 | 0/30 | unchanged |
 
 Note: tick times above 3 ms come from process scheduling in the shared runner, not compute;
 the bot's per-tick CPU time is well below 1 ms.
+
+Multi-car v4 (3 copies + starters/python, 3 laps, seeds m1–m10): damage per own car 0.196 → 0.036, own DNFs 0/30, starter car undamaged (it ends "unfinished" because it is >30 s behind the winner).
 
 Multi-car (`tools/multi.ts`, 3 copies + starters/cpp, 3 laps, 10 seeds): damage sum 6.59 → 2.16, all own cars finish (excluding harness timeouts).
 

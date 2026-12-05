@@ -8,12 +8,12 @@ Worst tick = runner-measured max ms/tick in a solo race pinned to one core (`tas
 |---|---|---|---|---|---|---|
 | old-bot (Python) | baseline, branch `old-bot` | 148.4 | 0/10 | 153.2 | 0/30 | 3.6 ms (0.75 ms) |
 | new-bot v1 (C++) | min-curvature line, friction-circle speed profile, exact mu inference from physics inversion, tick-0 grip probe, hybrid boost, recovery | 155.8 | 0/10 | 160.8 | 0/30 | 13.4 ms (see note) |
+| new-bot v2 (C++) | traffic: offset-line passing, follow distance, stay on own side when alongside | 155.8 | 0/10 | 160.8 | 0/30 | solo unchanged |
+| new-bot v3 (C++) | setup grid: light body, wing 6, gearing 4.4 (was standard, 5, 4.2) | 156.0 | 0/10 | 161.1 | 0/30 | unchanged |
 
 Note: tick times above 3 ms come from process scheduling in the shared runner, not compute;
 the bot's per-tick CPU time is well below 1 ms.
-| new-bot v2 (C++) | traffic: offset-line passing, follow distance, stay on own side when alongside | 155.8 | 0/10 | 160.8 | 0/30 | solo unchanged |
 
-| new-bot v3 (C++) | setup grid: light body, wing 6, gearing 4.4 (was standard, 5, 4.2) | 156.0 | 0/10 | 161.1 | 0/30 | unchanged |
 Multi-car (`tools/multi.ts`, 3 copies + starters/cpp, 3 laps, 10 seeds): damage sum 6.59 → 2.16, all own cars finish (excluding harness timeouts).
 
 ## Timing check (bot pinned with `taskset -c 0`)

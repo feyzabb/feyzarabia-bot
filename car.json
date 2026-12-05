@@ -1,0 +1,6 @@
+{
+  "name": "FeyzaRabia",
+  "number": 42,
+  "look": { "body": "formula", "color": "#e5483f", "accent": "#ffd54a", "pattern": "stripe" },
+  "setup": { "wing": 4, "gearing": 3.9, "boost": "hybrid", "batteryKJ": 740, "tyres": "soft", "body": "light" }
+}

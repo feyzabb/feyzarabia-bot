@@ -380,6 +380,57 @@ int main() {
             double tx, ty;
             linePointAt(sNow + L, tx, ty);
 
+            // Traffic: pass slower cars on an offset line, follow if no room. Never brake for cars behind.
+            double vFollow = 1e9;
+            bool passing = false;
+            {
+                int jt = (int)(std::upper_bound(ls.begin(), ls.end(), std::fmod(sNow + L, lineLen)) - ls.begin()) - 1;
+                jt = std::max(0, std::min(N - 1, jt));
+                double room = cw[jt] / 2 - 1.2;
+                double myOff = p.dist * p.side;
+                double want = 0, bestKey = 1e9;
+                bool haveWant = false;
+                for (auto& cv : msg["cars"].arr) {
+                    if ((int)cv["id"].num == me || cv["finished"].boolean || cv["dnf"].boolean) continue;
+                    double ox = cv["x"].num, oy = cv["y"].num;
+                    double dx = ox - o.x, dy = oy - o.y;
+                    double ahead = dx * fx + dy * fy, lat = -dx * fy + dy * fx;
+                    if (ahead < -5 || ahead > 70 || std::fabs(lat) > 9) continue;
+                    double oAlong = cv["vx"].num * fx + cv["vy"].num * fy;
+                    double closing = v - oAlong;
+                    double ttc = closing > 0.3 ? (ahead - 3.5) / closing : 1e9;
+                    bool slower = profAt(u) > oAlong + 1;
+                    bool threat = ahead > 0 ? (ttc < 2.5 || (slower && ahead < 25)) : std::fabs(lat) < 4.5;
+                    double key = ahead > 0 ? std::min(ttc, ahead / std::max(v, 5.0)) : -1;
+                    if (threat && key < bestKey) {
+                        Proj q = projectLocal(ox, oy, p.seg);
+                        double otherOff = q.dist * q.side;
+                        double roomL = room - otherOff, roomR = otherOff + room;
+                        double side;
+                        if (ahead <= 0) side = myOff >= otherOff ? 1 : -1;  // alongside: stay on our side
+                        else if (roomL >= 3.6 && roomR >= 3.6) side = std::fabs(otherOff + 3.6 - off[jt]) < std::fabs(otherOff - 3.6 - off[jt]) ? 1 : -1;
+                        else side = roomL >= roomR ? 1 : -1;
+                        double r = side > 0 ? roomL : roomR;
+                        if (r >= 3.0 || ahead <= 0) {
+                            bestKey = key;
+                            want = clampd(otherOff + side * 3.6, -room, room);
+                            haveWant = true;
+                        }
+                    }
+                    if (ahead > 0 && std::fabs(lat) < 3.2) {
+                        double gap = std::max(0.0, ahead - 4.5);
+                        double vf = std::sqrt(sq(std::max(oAlong, 0.0)) + 2 * 0.7 * muEst[0] * K.G * gap);
+                        vFollow = std::min(vFollow, vf);
+                    }
+                }
+                if (haveWant) {
+                    double shift = want - off[jt];
+                    tx += shift * tnx[jt];
+                    ty += shift * tny[jt];
+                    passing = std::fabs(shift) > 0.5;
+                }
+            }
+
             int curSurf = o.surface;
             bool offTrack = p.dist > p.width / 2 + 0.5 && curSurf == 2;
             if (offTrack) {
@@ -409,6 +460,8 @@ int main() {
             double ds = std::max(1e-3, ls[p.seg + 1] - ls[p.seg]);
             double vt = std::min(profAt(u), profAt(u + v * K.DT / ds));
             if (offTrack) vt = std::min(vt, 12.0);
+            if (passing) vt *= 0.97;
+            vt = std::min(vt, vFollow);
             double thr, boost = 0;
             if (v < vt) {
                 double need = (vt - v) / K.DT + K.DRAG * v * v + ROLL[curSurf & 3] * v;

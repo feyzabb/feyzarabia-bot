@@ -11,3 +11,6 @@ Worst tick = runner-measured max ms/tick in a solo race pinned to one core (`tas
 
 Note: tick times above 3 ms come from process scheduling in the shared runner, not compute;
 the bot's per-tick CPU time is well below 1 ms.
+| new-bot v2 (C++) | traffic: offset-line passing, follow distance, stay on own side when alongside | 155.8 | 0/10 | 160.8 | 0/30 | solo unchanged |
+
+Multi-car (`tools/multi.ts`, 3 copies + starters/cpp, 3 laps, 10 seeds): damage sum 6.59 → 2.16, all own cars finish (excluding harness timeouts).

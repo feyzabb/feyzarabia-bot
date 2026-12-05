@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 const KIT = "/home/ubuntu/repos/RaceAgainstMachine";
 const { resolveBot, buildBotQuiet, runMatch, NO_LIMITS } = await import(KIT + "/runner/src/index.ts");
 const { generateConditions } = await import(KIT + "/engine/src/physics.ts");
-const { generateTrack } = await import(KIT + "/engine/src/track.ts");
+const { generateTrack } = await import(KIT + "/engine/src/generate.ts");
 const args = process.argv.slice(2);
 const laps = args.includes("--laps") ? Number(args[args.indexOf("--laps") + 1]) : 2;
 const seeds = args.filter((a, i) => !a.startsWith("--") && args[i - 1] !== "--laps");
@@ -35,7 +35,7 @@ for (const seed of seeds) {
   const known = a.logs.filter((l) => l.startsWith("MUKNOWN")).join(" | ");
   const profN = a.logs.filter((l) => l.includes(" prof=")).at(-1)?.split("prof=")[1];
   console.log(`== ${seed} trueMu=${mu.map((x: number) => x.toFixed(4)).join("/")}`);
-  console.log(`  learned: ${known}  profileRebuilds=${profN}`);
+  console.log(`  learned: ${known}  profileRebuilds=${profN}  ${a.logs.filter((l) => l.startsWith("new max tick")).at(-1)}`);
   console.log(`  normal: ${a.r.status} T=${a.r.finishTime?.toFixed(2)} laps=${a.lapT.join(",")} boostS/lap=${a.boostS.join(",")} energyEnd=${a.eEnd} vmax=${(a.vmax * 3.6).toFixed(0)}km/h`);
   console.log(`  oracle: ${b.r.status} T=${b.r.finishTime?.toFixed(2)} laps=${b.lapT.join(",")}  gap=${(a.r.finishTime - b.r.finishTime).toFixed(2)}s`);
   if (args.includes("--sections")) {

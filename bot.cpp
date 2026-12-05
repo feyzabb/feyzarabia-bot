@@ -163,6 +163,7 @@ bool muKnown[3] = {false, false, false};
 bool muOracle = false;
 double SAFETY = 0.98;
 double BRAKE_FACTOR = 0.95;
+int PROBE = 1;
 double LA_K = 0.32, LA_C = 5, BOOST_GAIN = 8;
 
 static double surfMu(int s) { return s == 3 ? muEst[0] * K.KERB_GRIP : muEst[s]; }
@@ -329,7 +330,7 @@ int main() {
     }
     auto envd = [](const char* k, double& v) { const char* e = std::getenv(k); if (e) v = std::atof(e); };
     envd("P_SAFETY", SAFETY); envd("P_BRAKE", BRAKE_FACTOR); envd("P_MARGIN", LINE_MARGIN);
-    envd("P_LA_K", LA_K); envd("P_LA_C", LA_C); envd("P_BOOSTGAIN", BOOST_GAIN);
+    envd("P_LA_K", LA_K); { double pr = PROBE; envd("P_PROBE", pr); PROBE = (int)pr; } envd("P_LA_C", LA_C); envd("P_BOOSTGAIN", BOOST_GAIN);
     if (const char* e = std::getenv("T_DBG")) tdbg = std::fopen((std::string(e) + std::to_string(me) + "_" + std::to_string(getpid())).c_str(), "w");
     envd("T_ROOM", T_ROOM); envd("T_PASS", T_PASS); envd("T_SEP", T_SEP); envd("T_GAP", T_GAP); envd("T_MU", T_MU); envd("T_CLOSE", T_CLOSE); envd("T_DEV", T_DEV); envd("T_BZ", T_BZ); envd("T_BZW", T_BZW);
     if (const char* e = std::getenv("P_MUTRUE")) {
@@ -527,12 +528,15 @@ int main() {
             }
             vt = std::min(vt, vFollow);
             double thr, boost = 0;
+            bool probeNow = PROBE && curSurf == 1 && !muKnown[1] && v > 3 && aLat < 0.35 * muNow * K.G &&
+                            !nearOthers && p.dist < p.width / 2 + verge - 3;
             if (v < vt) {
                 double need = (vt - v) / K.DT + K.DRAG * v * v + ROLL[curSurf & 3] * v;
                 double eng = engineAcc(v) * (1 - K.DAMAGE_POWER_LOSS * o.damage);
                 double a = std::min(need, avail);
                 thr = eng > 1e-6 ? clampd(a / eng, 0, 1) : 1;
                 if (tick == 0) { thr = 1; boost = 1; }  // grip probe: saturates the friction circle
+                else if (probeNow) thr = 1;  // cakil tutunma sondasi: tek tik tam gaz
                 else if (thr >= 0.999 && v > 18 && o.energy > 0) {
                     double extra = K.BOOST_SYSTEM == 1 ? 0 : std::min(K.BOOST_ACCEL, K.BOOST_POWER / std::max(v, 1.0));
                     double vAhead = std::min(profAt(u + 2.0 * v / 5.0), profAt(u + 4.0 * v / 5.0));
@@ -543,6 +547,7 @@ int main() {
                 double need = (v - vt) / K.DT - K.DRAG * v * v - ROLL[curSurf & 3] * v;
                 double a = std::min(need, v > vt + 0.7 ? availBrake : avail);
                 thr = a > 0 ? -clampd(a / K.BRAKE_ACCEL, 0, 1) : 0;
+                if (probeNow && v > 5) thr = -1;  // cakil sondasi: tek tik tam fren
             }
 
             // Recovery: wrong way, stuck.

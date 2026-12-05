@@ -168,6 +168,52 @@ double LA_K = 0.6, LA_C = 12, BOOST_GAIN = 8, LA_MAX = 30;
 
 static double surfMu(int s) { return s == 3 ? muEst[0] * K.KERB_GRIP : muEst[s]; }
 
+// ---------------- Yagmur modeli (RULES.md bolum 8) ----------------
+// grip = mu * (1 - rain * wetLoss * WET_F). wetLoss gizli: iki farkli yagmur seviyesindeki
+// olcumden hesaplanir; bilinmedigi surece her zaman guvenli (kotu) taraf varsayilir.
+double rainNow = 0, rainRate = 0, rainPrevObs = 0, RAIN_LOOK_TICKS = 60;
+double WET_F = 1.0;  // wet lastikte 0.3
+const double WL_LO[3] = {0.25, 0.10, 0.20}, WL_HI[3] = {0.40, 0.20, 0.30};
+double wlEst[3] = {0, 0, 0};
+bool wlKnown[3] = {false, false, false};
+bool haveRef[3] = {false, false, false}, refExact[3] = {false, false, false};
+double refMu[3] = {0.95, 0.55, 0.35}, refR[3] = {0, 0, 0};
+int lastProbeTick = -1000;
+
+static double predMu(int s, double r) {
+    if (!haveRef[s]) return refMu[s] * (1 - r * WL_HI[s] * WET_F);  // refMu = kuru alt sinir
+    if (wlKnown[s]) {
+        double w = wlEst[s] * WET_F;
+        return refMu[s] / (1 - refR[s] * w) * (1 - r * w);
+    }
+    double w = (r > refR[s] ? WL_HI[s] : WL_LO[s]) * WET_F;  // her iki yonde de guvenli taraf
+    return refMu[s] * (1 - r * w) / (1 - refR[s] * w);
+}
+static void onMeasure(int s, double mu, double r) {
+    if (haveRef[s] && refExact[s] && !wlKnown[s] && std::fabs(r - refR[s]) > 0.15) {
+        double m1 = refMu[s], r1 = refR[s];
+        double den = WET_F * (m1 * r - mu * r1);
+        if (std::fabs(den) > 1e-6) {
+            double w = (m1 - mu) / den;
+            if (w > WL_LO[s] - 0.03 && w < WL_HI[s] + 0.03) {
+                wlEst[s] = clampd(w, WL_LO[s], WL_HI[s]);
+                wlKnown[s] = true;
+                std::fprintf(stderr, "WLKNOWN s=%d wl=%.4f\n", s, wlEst[s]);
+            }
+        }
+    }
+    haveRef[s] = true; refExact[s] = true; refMu[s] = mu; refR[s] = r; muKnown[s] = true;
+}
+static void onLowerBound(int s, double lb, double r) {
+    if (lb >= 1.5) return;
+    if (!haveRef[s]) { refMu[s] = std::max(refMu[s], lb / (1 - r * WL_LO[s] * WET_F)); return; }
+    if (lb > predMu(s, r)) { refMu[s] = lb; refR[s] = r; refExact[s] = false; }
+}
+static void updateMuFromRain() {
+    double rEff = std::min(1.0, rainNow + std::max(0.0, rainRate) * RAIN_LOOK_TICKS);
+    for (int s = 0; s < 3; s++) muEst[s] = predMu(s, rEff);
+}
+
 static double engineAcc(double v) { return std::min(K.ENGINE_ACCEL, K.ENGINE_POWER / std::max(v, 1.0)) * (v < K.REV_LIMIT_SPEED ? 1 : 0); }
 
 static void computeProfile(double distAhead) {
@@ -261,7 +307,7 @@ static void estimateGrip(const Obs& a, const Cmd& c, const Obs& b) {
     double obsYaw = std::fabs(wrapA(b.h - a.h)) / K.DT;
     if (std::fabs(vLong0) > 3 && cmdYaw > obsYaw + 1e-4 && obsYaw > 1e-3) {
         double mu = obsYaw * std::max(std::fabs(vLong0), 1.0) / (K.YAW_GRIP * K.G) / fac;
-        if (mu > 0.2 && mu < 1.5) { muEst[ms] = mu; muKnown[ms] = true; }
+        if (mu > 0.2 && mu < 1.5) onMeasure(ms, mu, rainPrevObs);
         return;  // friction-circle analysis below still valid, but one estimate per tick is enough
     }
     double f1x = std::cos(b.h), f1y = std::sin(b.h), n1x = -f1y, n1y = f1x;
@@ -285,10 +331,10 @@ static void estimateGrip(const Obs& a, const Cmd& c, const Obs& b) {
     if (totR < 0.5) return;
     if (totO < totR * 0.995) {
         double mu = totO / (K.SLIDE_FACTOR * K.G) / fac;
-        if (mu > 0.2 && mu < 1.5) { muEst[ms] = mu; muKnown[ms] = true; }
+        if (mu > 0.2 && mu < 1.5) onMeasure(ms, mu, rainPrevObs);
     } else {
         double lb = totR / K.G / fac;
-        if (lb > muEst[ms] && lb < 1.5) muEst[ms] = lb;
+        onLowerBound(ms, lb, rainPrevObs);
     }
 }
 
@@ -311,6 +357,7 @@ int main() {
     LOADK(OVERBOOST_SHARE); LOADK(OVERBOOST_TICKS); LOADK(OVERBOOST_RECHARGE_TICKS); LOADK(TYRE_GRIP);
     LOADK(TYRE_LIFE); LOADK(TYRE_WEAR); LOADK(TYRE_CLIFF); LOADK(TYRE_CLIFF_LENGTH); LOADK(CAR_RADIUS);
     LOADK(STALL_TICKS);
+    if (init["setup"]["tyres"].str == "wet") WET_F = 0.3;
     const json::Value& tr = init["track"];
     verge = num(tr, "verge", K.VERGE);
     for (auto& p : tr["points"].arr) {
@@ -338,6 +385,7 @@ int main() {
         if (std::sscanf(e, "%lf,%lf,%lf", &a, &b, &g) == 3) {
             muEst[0] = a; muEst[1] = b; muEst[2] = g;
             muKnown[0] = muKnown[1] = muKnown[2] = true;
+            for (int s = 0; s < 3; s++) { refMu[s] = muEst[s]; haveRef[s] = refExact[s] = true; }
             muOracle = true;
         }
     }
@@ -368,6 +416,12 @@ int main() {
             o.energy = cr["energy"].num; o.damage = cr["damage"].num; o.distance = cr["distance"].num;
             o.surface = (int)cr["surface"].num; o.boostActive = cr["boostActive"].boolean; o.valid = true;
             int tick = (int)msg["tick"].num;
+            {
+                double r = clampd(msg["rain"].num, 0, 1);
+                double d = r - rainNow;
+                rainRate = tick > 0 ? 0.8 * rainRate + 0.2 * d : 0;
+                rainNow = r;
+            }
 
             // Other cars nearby (collisions spoil the grip estimate).
             bool nearOthers = false;
@@ -381,6 +435,7 @@ int main() {
             bool nearWall = p.dist > p.width / 2 + verge - 0.3;
             if (prevObs.valid && !nearWall && !nearOthers && !nearOthersPrev) estimateGrip(prevObs, prevCmd, o);
             nearOthersPrev = nearOthers;
+            if (!muOracle) updateMuFromRain();
 
             bool recompute = false;
             for (int s = 0; s < 3; s++) if (std::fabs(muEst[s] - lastProfileMu[s]) > 0.002) recompute = true;
@@ -530,6 +585,11 @@ int main() {
             double thr, boost = 0;
             bool probeNow = PROBE && curSurf == 1 && !muKnown[1] && v > 3 && aLat < 0.35 * muNow * K.G &&
                             !nearOthers && p.dist < p.width / 2 + verge - 3;
+            // Yagmur sondasi: kuru referans var ama wetLoss bilinmiyor ve yagmur yeterince degisti.
+            bool rainProbe = PROBE && !muOracle && curSurf <= 1 && haveRef[curSurf] && refExact[curSurf] &&
+                             !wlKnown[curSurf] && std::fabs(rainNow - refR[curSurf]) > 0.2 && v > 8 &&
+                             tick - lastProbeTick > 20 && aLat < 0.35 * muNow * K.G && !nearOthers &&
+                             p.dist < p.width / 2 + verge - 3;
             if (v < vt) {
                 double need = (vt - v) / K.DT + K.DRAG * v * v + ROLL[curSurf & 3] * v;
                 double eng = engineAcc(v) * (1 - K.DAMAGE_POWER_LOSS * o.damage);
@@ -549,6 +609,7 @@ int main() {
                 thr = a > 0 ? -clampd(a / K.BRAKE_ACCEL, 0, 1) : 0;
                 if (probeNow && v > 5) thr = -1;  // cakil sondasi: tek tik tam fren
             }
+            if (rainProbe) { thr = -1; boost = 0; lastProbeTick = tick; }  // yagmur sondasi: tek tik tam fren
 
             // Recovery: wrong way, stuck.
             double tdx = segDx[p.seg], tdy = segDy[p.seg], tl = std::sqrt(segLen2[p.seg]);
@@ -579,6 +640,7 @@ int main() {
                 std::fprintf(dbg, "T%d v=%.2f vt=%.2f thr=%.2f st=%.3f b=%.0f off=%.2f lineOff=%.2f hw=%.2f seg=%d alpha=%.3f yaw=%.3f gy=%.3f muN=%.3f s=%d k=%.4f\n",
                              tick, v, vt, thr, steer, boost, p.dist * p.side, off[p.seg], p.width / 2, p.seg, alpha, yaw, gripYaw, muNow, curSurf, lk[p.seg]);
             prevObs = o;
+            rainPrevObs = rainNow;
             prevCmd = cmd;
             if (tick % 200 == 0)
                 std::fprintf(stderr, "t%d v=%.1f vt=%.1f mu=%.3f/%.3f/%.3f known=%d%d%d dmg=%.3f prof=%d\n", tick, v, vt,

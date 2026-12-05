@@ -44,3 +44,13 @@ Ticks over 8 ms come from the local runner (it timestamps the reply when Node's 
 | standard, wing 6, 4.4 | 155.79 | 160.91 | 0/40 |
 | standard, wing 5, 4.2 (v2) | 155.77 | 160.76 | 0/40 |
 | standard, battery 400 kJ | 155.94 | 155.90 | 1/40 |
+
+## Rule change: rain (kit 9814e85)
+
+| Version | Change | Rainy 50 tracks (total time) | Grass ticks | Damage | Dry bench / random |
+|---|---|---|---|---|---|
+| tuned (84fe4b8) | no rain model | 7314.8 s | 1,555 | 0.975 | 159.4 / 163.6 |
+| rain v1 | grip = mu·(1 − rain·wetLoss); wetLoss learned from two measurements at different rain levels (one-tick brake probe), worst case until known; rain trend anticipated 3 s ahead | 7151.4 s (−2.2%) | 0 | 0.000 | 159.4 / 163.6 (unchanged) |
+
+Tyres with rain (bench / random, 2 laps): soft 151.7 / 156.2, medium 150.3 / 154.9, wet 148.2 / 152.2 → keep soft.
+Multi-car with rain (3 copies + starters/cpp, 3 laps, 12 seeds): avg time 237.9 → 229.6 s, 0/36 DNFs.

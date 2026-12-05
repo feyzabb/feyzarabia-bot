@@ -161,10 +161,10 @@ static void linePointAt(double s, double& x, double& y) {
 double muEst[3] = {0.95, 0.55, 0.35};
 bool muKnown[3] = {false, false, false};
 bool muOracle = false;
-double SAFETY = 0.98;
-double BRAKE_FACTOR = 0.95;
+double SAFETY = 0.99;
+double BRAKE_FACTOR = 1.0;
 int PROBE = 1;
-double LA_K = 0.32, LA_C = 5, BOOST_GAIN = 8;
+double LA_K = 0.6, LA_C = 12, BOOST_GAIN = 8, LA_MAX = 30;
 
 static double surfMu(int s) { return s == 3 ? muEst[0] * K.KERB_GRIP : muEst[s]; }
 
@@ -330,7 +330,7 @@ int main() {
     }
     auto envd = [](const char* k, double& v) { const char* e = std::getenv(k); if (e) v = std::atof(e); };
     envd("P_SAFETY", SAFETY); envd("P_BRAKE", BRAKE_FACTOR); envd("P_MARGIN", LINE_MARGIN);
-    envd("P_LA_K", LA_K); { double pr = PROBE; envd("P_PROBE", pr); PROBE = (int)pr; } envd("P_LA_C", LA_C); envd("P_BOOSTGAIN", BOOST_GAIN);
+    envd("P_LA_K", LA_K); { double pr = PROBE; envd("P_PROBE", pr); PROBE = (int)pr; } envd("P_LA_C", LA_C); envd("P_BOOSTGAIN", BOOST_GAIN); envd("P_LA_MAX", LA_MAX);
     if (const char* e = std::getenv("T_DBG")) tdbg = std::fopen((std::string(e) + std::to_string(me) + "_" + std::to_string(getpid())).c_str(), "w");
     envd("T_ROOM", T_ROOM); envd("T_PASS", T_PASS); envd("T_SEP", T_SEP); envd("T_GAP", T_GAP); envd("T_MU", T_MU); envd("T_CLOSE", T_CLOSE); envd("T_DEV", T_DEV); envd("T_BZ", T_BZ); envd("T_BZW", T_BZW);
     if (const char* e = std::getenv("P_MUTRUE")) {
@@ -405,7 +405,7 @@ int main() {
             // Position along the racing line.
             double u = p.seg + p.t;
             double sNow = ls[p.seg] + (ls[p.seg + 1] - ls[p.seg]) * p.t;
-            double L = clampd(LA_K * v + LA_C, 6, 30);
+            double L = clampd(LA_K * v + LA_C, 6, LA_MAX);
             double tx, ty;
             linePointAt(sNow + L, tx, ty);
 
